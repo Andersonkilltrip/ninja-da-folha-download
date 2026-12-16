@@ -1,0 +1,37 @@
+name: Anexar pacote validado ao rascunho
+on:
+  push:
+    branches: [distribuicao/v0.1.36]
+permissions:
+  contents: write
+jobs:
+  anexar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Conferir arquivos e enviar ao rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.1.36
+          arquivos=(NinjaDaFolha-Setup-0.1.36.exe NinjaDaFolha-0.1.36.pck atualizacao.json)
+          cat > "$RUNNER_TEMP/hashes" <<'HASH'
+          1a7dfd214b538ae4f7bc1eb8fd55accb1f743277043230e7326e0336634260b7  NinjaDaFolha-Setup-0.1.36.exe
+          1b752fdba2bb47ee2ada2d114300ebbb5d1e91e02dffdc2675f6f2fecde9ddc0  NinjaDaFolha-0.1.36.pck
+          8030f354c04e5ac5d7b2fd1a5df2cebbcde5790d14a3b5000a17f6cd0cc64781  atualizacao.json
+          HASH
+          sha256sum -c "$RUNNER_TEMP/hashes"
+          gh api "repos/$GITHUB_REPOSITORY/releases/485582606" | jq -e '.draft and .tag_name=="v0.1.36"'
+          for arquivo in "${arquivos[@]}"; do
+            if ! gh release view "$tag" --json assets -q '.assets[].name' | grep -Fxq "$arquivo"; then
+              gh release upload "$tag" "$arquivo"
+            fi
+          done
+          gh release view "$tag" --json assets,isDraft | jq -e '.isDraft and (.assets|length)==3'
+          gh release download "$tag" --dir "$RUNNER_TEMP/conferencia"
+          cd "$RUNNER_TEMP/conferencia"
+          sha256sum -c "$RUNNER_TEMP/hashes"
