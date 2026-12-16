@@ -1,0 +1,66 @@
+name: Recuperar auto-update 0.1.34
+on:
+  push:
+    branches: ["fix/restaurar-atualizacao-rapida-034"]
+    paths: [".github/workflows/recuperar-auto-update-034.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: recuperar-auto-update-034
+  cancel-in-progress: false
+jobs:
+  recuperar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Andersonkilltrip/ninja-da-folha-download
+    steps:
+      - name: Conferir instalador oficial e extrair pacote
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v0.1.34
+          mkdir -p /tmp/nf034/extracao /tmp/nf034/publicar
+          cd /tmp/nf034
+          gh release download v0.1.34 --pattern NinjaDaFolha-Setup-0.1.34.exe
+          echo 'f73ba1e103a6469c34e4ad1c858f180a4d224c6a70f49b51d5f029a9491a4fdb  NinjaDaFolha-Setup-0.1.34.exe' | sha256sum -c -
+          if ! command -v 7z >/dev/null; then sudo apt-get update -qq; sudo apt-get install -y p7zip-full; fi
+          7z x -y -oextracao NinjaDaFolha-Setup-0.1.34.exe
+          find extracao -type f -printf '%f %s bytes\n'
+          python3 - <<'PY'
+          import hashlib, json, pathlib, re, struct, shutil
+          root=pathlib.Path('/tmp/nf034')
+          packs=list((root/'extracao').rglob('NinjaDaFolha.pck'))
+          exes=list((root/'extracao').rglob('NinjaDaFolha.exe'))
+          assert len(packs)==1 and len(exes)==1, 'Arquivos internos ambiguos ou ausentes'
+          pck=packs[0]
+          with pck.open('rb') as f:
+              magic, fmt, major, minor, patch=struct.unpack('<4sIIII',f.read(20))
+          assert magic==b'GDPC' and major==4 and 1<=fmt<=5, 'Cabecalho PCK invalido'
+          data=exes[0].read_bytes()
+          version=rb'%d\.%d(?:\.%d)?\.stable' % (major,minor,patch) if patch==0 else rb'%d\.%d\.%d\.stable' % (major,minor,patch)
+          assert re.search(version, data), 'Motor stable nao confirmado no executavel'
+          motor=f'{major}.{minor}.{patch}.stable'
+          out=root/'publicar'/'NinjaDaFolha-0.1.34.pck'
+          shutil.copyfile(pck,out)
+          digest=hashlib.sha256(out.read_bytes()).hexdigest()
+          manifest=dict(versao='0.1.34',pck=out.name,sha256=digest,tamanho=out.stat().st_size,motor=motor)
+          (out.parent/'atualizacao.json').write_text(json.dumps(manifest,ensure_ascii=False)+'\n',encoding='utf-8')
+          print(manifest)
+          PY
+      - name: Restaurar pacote e manifesto sem alterar instalador
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v0.1.34
+          cd /tmp/nf034/publicar
+          # Primeiro o pacote; o manifesto só aparece quando o pacote estiver pronto.
+          gh release upload v0.1.34 NinjaDaFolha-0.1.34.pck
+          gh release upload v0.1.34 atualizacao.json
+          rid=$(gh api "repos/$GH_REPO/releases/tags/v0.1.34" --jq .id)
+          for f in NinjaDaFolha-0.1.34.pck atualizacao.json; do
+            esperado="sha256:$(sha256sum "$f" | cut -d ' ' -f1)"
+            real=$(gh api "repos/$GH_REPO/releases/$rid/assets" --jq ".[] | select(.name == \"$f\") | .digest")
+            test "$esperado" = "$real"
+          done
+          echo "Atualizacao rapida restaurada: pacote original e manifesto verificados."
