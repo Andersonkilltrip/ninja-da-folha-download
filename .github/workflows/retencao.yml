@@ -1,0 +1,32 @@
+name: Manter três versões públicas
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: '17 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      aplicar:
+        type: boolean
+        default: false
+        description: Excluir versões antigas (desmarcado simula)
+permissions:
+  contents: write
+concurrency:
+  group: retencao-publica
+  cancel-in-progress: false
+jobs:
+  retencao:
+    if: (github.event_name == 'release' && !github.event.release.prerelease) || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tools
+      - name: Verificar Latest e preservar três versões
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/retencao.py ${{ (github.event_name != 'workflow_dispatch' || inputs.aplicar) && '--aplicar' || '' }}
